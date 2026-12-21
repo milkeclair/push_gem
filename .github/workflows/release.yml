@@ -1,0 +1,75 @@
+name: Publish gem
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-push-gem
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'milkeclair/push_gem'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - name: Require a green main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          main=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)
+          [[ "$sha" == "$main" ]] || { echo "::error::Tag the current main commit"; exit 1; }
+          for workflow in main.yml verify-lockfile.yml; do
+            result=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+              -f branch=main -f event=push -f head_sha="$sha" -F per_page=1 \
+              --jq '.workflow_runs[0] | select(.status == "completed") | .conclusion')
+            [[ "$result" == success ]] || { echo "::error::$workflow must pass on this main commit"; exit 1; }
+          done
+      - uses: ruby/setup-ruby@v1.336.0
+        with:
+          ruby-version: '4.0.9'
+          bundler-cache: true
+      - name: Build matching gem
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected vMAJOR.MINOR.PATCH"; exit 1; }
+          version=$(ruby -r ./lib/push_gem/version -e 'print PushGem::VERSION')
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "::error::Tag and gem version differ"; exit 1; }
+          bundle exec rspec
+          mkdir -p dist
+          gem build push_gem.gemspec --output "dist/push_gem-$version.gem"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ruby-gem
+          path: dist/*.gem
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ruby-gem
+          path: dist
+      - uses: rubygems/configure-rubygems-credentials@v2.2.0
+      - name: Push the tested gem
+        run: gem push --host https://rubygems.org "dist/push_gem-${GITHUB_REF_NAME#v}.gem"
