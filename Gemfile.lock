@@ -1,7 +1,7 @@
 PATH
   remote: .
   specs:
-    push_gem (1.0.0)
+    push_gem (1.0.1)
       dotenv
       rake
       rspec
