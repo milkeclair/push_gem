@@ -37,7 +37,7 @@ jobs:
               --jq '.workflow_runs[0] | select(.status == "completed") | .conclusion')
             [[ "$result" == success ]] || { echo "::error::$workflow must pass on this main commit"; exit 1; }
           done
-      - uses: ruby/setup-ruby@v1.336.0
+      - uses: ruby/setup-ruby@v1.349.0
         with:
           ruby-version: '4.0.9'
           bundler-cache: true
